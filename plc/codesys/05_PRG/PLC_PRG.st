@@ -32,6 +32,8 @@ VAR
     xModeAutoReq     : BOOL;
     xModeManualReq   : BOOL;
     xClearTracking   : BOOL;
+    xFreshStart      : BOOL;          (* Arranque desde IDLE: la linea esta vacia, se sincroniza el seguimiento *)
+    rtFioRun         : R_TRIG;        (* Factory I/O vuelve a Play: la escena se reinicio sin piezas *)
     xResetCounters   : BOOL;
     rtBtnStart       : R_TRIG;
     rtBtnStop        : R_TRIG;
@@ -123,11 +125,15 @@ VAR
     xEvtMainLost     : BOOL;
     tonMainLost      : TON;
     atonBranchLost   : ARRAY[1..GVL_Param.N_LINES] OF TON;   (* Rama con piezas contadas que nunca llegan a S8/S9 *)
-    axBranchLost     : ARRAY[1..GVL_Param.N_LINES] OF BOOL;  (* Enclavado hasta Reset *)
+    axBranchLost     : ARRAY[1..GVL_Param.N_LINES] OF BOOL;  (* Se corrigio el conteo de la rama (informativo hasta Reset) *)
+    eLostColor       : E_Color;       (* Pieza fantasma descontada *)
     axBayWait        : ARRAY[1..GVL_Param.N_LINES] OF BOOL;  (* Pieza paso S8/S9 y espera al robot en la bahia *)
     aftEntry         : ARRAY[1..GVL_Param.N_LINES] OF F_TRIG;
     artMcBusy        : ARRAY[1..GVL_Param.N_LINES] OF R_TRIG;
     atonBayWait      : ARRAY[1..GVL_Param.N_LINES] OF TON;
+    atonBranchHold   : ARRAY[1..GVL_Param.N_LINES] OF TON;   (* Retardo a la orden de parar de M4/M5 *)
+    atofOutRun       : ARRAY[1..GVL_Param.N_LINES] OF TOF;   (* Marcha de M6/M8 tras el ultimo producto *)
+    atofGreenRun     : ARRAY[1..GVL_Param.N_LINES] OF TOF;   (* Marcha de M7/M9 tras el ultimo verde desviado *)
 
     (* --- Gestion y KPI --- *)
     fbAlarm          : FB_AlarmManager;
@@ -335,6 +341,7 @@ CASE eState OF
                     audiLotFed[2] := 0;
                     xLotCompleted := FALSE;
                 END_IF
+                xFreshStart := TRUE;
                 eState := E_MachineState.AUTO_RUN;
             ELSE
                 xEvtStartBlocked := TRUE;
@@ -397,8 +404,11 @@ IF NOT xManualMode THEN
     END_FOR
 END_IF
 
-(* Vaciar seguimiento: tras manual o a pedido del operador (nunca en automatico) *)
-IF xClearTracking AND NOT xAutoActive THEN
+(* Vaciar seguimiento: tras manual, a pedido del operador, al arrancar desde IDLE o cuando la
+   escena de Factory I/O se reinicia. Asi no quedan piezas "fantasma" de la corrida anterior que
+   frenen la alimentacion al inicio (el limite de piezas en proceso las contaria). *)
+rtFioRun(CLK := GVL_IO.xFio_Running);
+IF (xClearTracking AND NOT xAutoActive) OR xFreshStart OR rtFioRun.Q THEN
     iOnMain := 0;
     xGapReq := FALSE;
     FOR k := 1 TO GVL_Param.N_LINES DO
@@ -407,8 +417,10 @@ IF xClearTracking AND NOT xAutoActive THEN
         aiOnOut[k]     := 0;
         aiOnGreen[k]   := 0;
         axAwaitDrop[k] := FALSE;
+        axBayWait[k]   := FALSE;
     END_FOR
 END_IF
+xFreshStart := FALSE;
 
 (* =====================================================================
    6. ZONA 1: ALIMENTACION Y UNION EN LA FAJA PRINCIPAL
@@ -444,9 +456,9 @@ FOR k := 1 TO GVL_Param.N_LINES DO
     IF axAwaitDrop[k] THEN iWip := iWip + 1; END_IF
 END_FOR
 (* Limite de trabajo en proceso: un crudo nuevo entra cuando una maquina termina otro *)
-xBaysFull := (aBranch[1].iCount >= GVL_Param.iBranchCapacity)
-             OR (aBranch[2].iCount >= GVL_Param.iBranchCapacity)
-             OR (iWip >= GVL_Param.iWipMax);
+(* Las ramas llenas ya no frenan la emision: con M3 de a una pieza, la pieza espera en la vision
+   hasta que su rama tenga cupo y la otra rama sigue trabajando *)
+xBaysFull := (iWip >= GVL_Param.iWipMax);
 xMergeFree := xAutoRun AND NOT GVL_IO.xS5_MainDrop AND NOT xGapReq AND NOT xBaysFull
               AND (iOnMain < GVL_Param.iMainCapacity);
 FOR k := 1 TO GVL_Param.N_FEEDERS DO
@@ -503,8 +515,8 @@ fbSorter(xEnable      := xEnable,
          xManRight    := GVL_HMI.xManWSRight,
          eColorAtRead := eColorRead,
          xPresence    := GVL_IO.xS7_Sorter,
-         xLidsFree    := (aBranch[1].iCount < GVL_Param.iBranchCapacity),
-         xBasesFree   := (aBranch[2].iCount < GVL_Param.iBranchCapacity),
+         xLidsFree    := (aBranch[1].iCount < GVL_Param.iBranchCapacity) AND NOT axBayWait[1],
+         xBasesFree   := (aBranch[2].iCount < GVL_Param.iBranchCapacity) AND NOT axBayWait[2],
          xLidsOnLeft  := GVL_Param.xLidsOnLeft,
          tSettle      := GVL_Param.tSorterSettle,
          tTimeout     := GVL_Param.tSorterTimeout,
@@ -554,39 +566,46 @@ END_IF
       La misma logica para tapas (k = 1) y bases (k = 2).
    ===================================================================== *)
 FOR k := 1 TO GVL_Param.N_LINES DO
-    (* Rama M4/M5: acerca piezas a la bahia de entrada y se detiene con la pieza en S8/S9.
-       Una sola pieza en la bahia: cuando la pieza pasa S8/S9 y entra a la bahia, la faja sigue
-       detenida hasta que el robot la toma (Is Busy sube) o vence tBayWait. Asi el robot nunca
-       encuentra dos piezas juntas (se le caian) y no se amontonan en la bahia. *)
+    (* Rama M4/M5: acerca piezas a la bahia de entrada.
+       Una sola pieza en la bahia: cuando una pieza pasa S8/S9, la bahia queda ocupada hasta que el
+       robot la toma (Is Busy sube) o vence tBayWait; la faja se retiene y el sorter no manda otra
+       pieza a esa rama (la espera la hace M3).
+       La orden de parar se aplica con tBranchStopDelay de retardo: asi una pieza que el sorter
+       acaba de entregar termina de subir a la rama y no queda atascada en la boca.
+       (Se probo una cola de dos piezas esperando en S8/S9: la pieza retenida se deslizaba mas alla
+       del sensor y entraba a la bahia ocupada. Ademas MC1 ya trabaja ~96 % del tiempo, asi que la
+       cola no aumenta la produccion.) *)
     aftEntry[k](CLK := axEntry[k]);
     artMcBusy[k](CLK := axMcBusy[k]);
-    IF aftEntry[k].Q AND xAutoActive THEN
+    IF aftEntry[k].Q AND xAutoActive AND GVL_Param.xBayHold THEN
         axBayWait[k] := TRUE;
     END_IF
     atonBayWait[k](IN := axBayWait[k], PT := GVL_Param.tBayWait);
-    IF artMcBusy[k].Q OR atonBayWait[k].Q OR NOT xAutoActive THEN
+    IF artMcBusy[k].Q OR atonBayWait[k].Q OR NOT xAutoActive OR NOT GVL_Param.xBayHold THEN
         axBayWait[k] := FALSE;
     END_IF
+    atonBranchHold[k](IN := axEntry[k] OR axBayWait[k], PT := GVL_Param.tBranchStopDelay);
     afbBranch[k](xEnable     := xEnable,
                  xManualMode := xManualMode,
                  xAutoMode   := xAutoActive,
-                 xDemand     := (aBranch[k].iCount > 0),
-                 xHold       := axEntry[k] OR axBayWait[k],
+                 xDemand     := (aBranch[k].iCount > 0) OR fbSorter.axFeeding[k],   (* marcha tambien mientras el sorter le entrega la pieza *)
+                 xHold       := atonBranchHold[k].Q,
                  xManualRun  := axManBranch[k],
                  tRunOn      := GVL_Param.tRunOn);
 
-    (* La faja de la rama marcha con piezas contadas pero ninguna llega a S8/S9: piezas caidas
-       o atascadas antes de la maquina. Se avisa (alarma 25) y la cola se conserva, asi el sorter
-       no manda mas piezas encima. Con Reset (tras revisar la rama) se vacia la cola. *)
+    (* La faja de la rama marcha con piezas contadas pero ninguna llega a S8/S9: el conteo quedo
+       desfasado (dos piezas pegadas pasan S8/S9 como una sola, o una pieza cayo). Si no se corrige,
+       la rama parece llena y el sorter se queda esperando para siempre. Cada tBranchLost sin
+       piezas se descuenta una pieza fantasma y se avisa (alarma 25); la celda sigue sola. *)
     atonBranchLost[k](IN := xAutoActive AND afbBranch[k].xMotor AND (aBranch[k].iCount > 0)
-                            AND NOT axEntry[k],
-                      PT := GVL_Param.tMainLost);
+                            AND NOT axEntry[k] AND NOT atonBranchLost[k].Q,
+                      PT := GVL_Param.tBranchLost);
     IF atonBranchLost[k].Q THEN
+        eLostColor      := FC_FifoPop(stFifo := aBranch[k]);
         axBranchLost[k] := TRUE;
         xEvtMainLost    := TRUE;
     END_IF
     IF axBranchLost[k] AND tpReset.Q THEN
-        xPushOk         := FC_FifoClear(stFifo := aBranch[k]);
         axBranchLost[k] := FALSE;
     END_IF
 
@@ -625,19 +644,23 @@ FOR k := 1 TO GVL_Param.N_LINES DO
         aiOnGreen[k] := aiOnGreen[k] + 1;
     END_IF
 
+    (* Salidas: marchan con productos contados o mientras la maquina tiene pieza, y ademas
+       tOutRun despues de cada producto que llega (maquina termina / empujador desvia). Asi un
+       conteo desfasado nunca deja un producto detenido sobre la faja, y vacias se detienen. *)
+    atofOutRun[k](IN := afbMC[k].xFinished OR (aiOnOut[k] > 0) OR (aeMcColor[k] <> E_Color.NONE),
+                  PT := GVL_Param.tOutRun);
+    atofGreenRun[k](IN := afbDiv[k].xDiverted OR (aiOnGreen[k] > 0), PT := GVL_Param.tOutRun);
     afbOut[k](xEnable     := xEnable,
               xManualMode := xManualMode,
               xAutoMode   := xAutoActive,
-              (* Tambien mientras la maquina tiene pieza: el robot deja el producto en la bahia de
-                 salida y la faja debe sacarlo de ahi para que la maquina pueda descargar *)
-              xDemand     := (aiOnOut[k] > 0) OR (aeMcColor[k] <> E_Color.NONE),
+              xDemand     := atofOutRun[k].Q,
               xHold       := afbDiv[k].xHoldBelt,
               xManualRun  := axManOut[k],
               tRunOn      := GVL_Param.tRunOn);
     afbGreen[k](xEnable     := xEnable,
                 xManualMode := xManualMode,
                 xAutoMode   := xAutoActive,
-                xDemand     := (aiOnGreen[k] > 0),
+                xDemand     := atofGreenRun[k].Q,
                 xHold       := FALSE,
                 xManualRun  := axManGreen[k],
                 tRunOn      := GVL_Param.tRunOn);

@@ -13,8 +13,8 @@ import { STATE, PUSHER_STEP, SORTER_STEP, COLOR, BRANCH, ALARMS, colorFromSensor
 export const DEFAULT_PARAM = Object.freeze({
   ALARM_COUNT: 25, FIFO_SIZE: 16, N_FEEDERS: 2, N_LINES: 2, STOP_IS_NC: true, ESTOP_IS_NC: true,
   tPusherTimeout: 3.0, tTransferTimeout: 4.0, tFeederCenter: 0.5, tDiverterCenter: 0.3,
-  tMergeGap: 1.5, tSorterSettle: 0.3, tSorterTimeout: 10.0, tSorterEnter: 2.0, tSorterDeliver: 4.0, tSorterWait: 30.0, tMainLost: 20.0, tBayWait: 25.0, tJam: 5.0,
-  tDrainTimeout: 90.0, tRunOn: 2.0, iMainCapacity: 3, iWipMax: 6, iBranchCapacity: 2,
+  tMergeGap: 1.5, tSorterSettle: 0.3, tSorterTimeout: 10.0, tSorterEnter: 2.0, tSorterDeliver: 4.0, tSorterWait: 30.0, tMainLost: 20.0, tBranchLost: 13.0, tBranchStopDelay: 20.0, tOutRun: 10.0, tBayWait: 25.0, xBayHold: true, tJam: 5.0,
+  tDrainTimeout: 90.0, tRunOn: 2.0, iMainCapacity: 1, iWipMax: 6, iBranchCapacity: 1,
   xLidsOnLeft: true, xHoldOutOnPush: true, uiLotGreen: 0, uiLotBlue: 0,
 });
 
@@ -226,6 +226,7 @@ export class FB_WheelSorter {
 
     const xToLeft = a.xLidsOnLeft ? this.eBranch === BRANCH.LIDS : this.eBranch === BRANCH.BASES;
     const xMoving = a.xEnable && a.xAutoMode && (this.eStep === S.PREPARE || this.eStep === S.TRANSFER);
+    this.axFeeding = [null, xMoving && this.eBranch === BRANCH.LIDS, xMoving && this.eBranch === BRANCH.BASES];
     if (a.xManualMode) {
       this.xPlus = a.xEnable && !!a.xManPlus;
       this.xLeft = a.xEnable && !!a.xManLeft;
@@ -404,7 +405,7 @@ export class Controller {
     this.afbGreen = [null, new FB_Conveyor(), new FB_Conveyor()];
     this.artExitBlue = [null, new R_TRIG(), new R_TRIG()]; this.artExitGreen = [null, new R_TRIG(), new R_TRIG()];
     this.atonJamBlue = [null, new TON(), new TON()]; this.atonJamGreen = [null, new TON(), new TON()];
-    this.xEvtStartBlocked = false; this.xEvtQueueFull = false; this.xEvtMainLost = false; this.tonMainLost = new TON(); this.atonBranchLost = [null, new TON(), new TON()]; this.axBayWait = [null, false, false]; this.aftEntry = [null, new F_TRIG(), new F_TRIG()]; this.artMcBusy = [null, new R_TRIG(), new R_TRIG()]; this.atonBayWait = [null, new TON(), new TON()]; this.axBranchLost = [null, false, false];
+    this.xEvtStartBlocked = false; this.xEvtQueueFull = false; this.xEvtMainLost = false; this.tonMainLost = new TON(); this.atonBranchLost = [null, new TON(), new TON()]; this.axBayWait = [null, false, false]; this.aftEntry = [null, new F_TRIG(), new F_TRIG()]; this.artMcBusy = [null, new R_TRIG(), new R_TRIG()]; this.atonBayWait = [null, new TON(), new TON()]; this.atonBranchHold = [null, new TON(), new TON()]; this.atofOutRun = [null, new TOF(), new TOF()]; this.atofGreenRun = [null, new TOF(), new TOF()]; this.axBranchLost = [null, false, false];
     this.fbAlarm = new FB_AlarmManager(this.P.ALARM_COUNT); this.fbKpi = new FB_Kpi();
     this.tonDrain = new TON(); this.tonBlink = new TON(); this.xBlink = false;
     this.heartbeat = 0; this.lastColor = COLOR.NONE;
@@ -498,7 +499,7 @@ export class Controller {
         else if (xStartReq && !xStopPressed) {
           if (xAllHome) {
             if (this.xLotCompleted) { this.audiLotFed[1] = 0; this.audiLotFed[2] = 0; this.xLotCompleted = false; }
-            this.eState = S.AUTO_RUN;
+            this.xFreshStart = true; this.eState = S.AUTO_RUN;
           } else this.xEvtStartBlocked = true;
         }
         break;
@@ -533,12 +534,14 @@ export class Controller {
       axManBranch = [null, false, false]; axManMC = [null, false, false]; axManDivPush = [null, false, false];
       axManOut = [null, false, false]; axManGreen = [null, false, false];
     }
-    if (xClearTracking && !xAutoActive) {
+    const fioRestart = !!I.fioRunning && !this.xFioPrev; this.xFioPrev = !!I.fioRunning;
+    if ((xClearTracking && !xAutoActive) || this.xFreshStart || fioRestart) {
       this.iOnMain = 0; this.xGapReq = false;
       for (let k = 1; k <= 2; k++) {
-        this.aBranch[k].clear(); this.aeMcColor[k] = COLOR.NONE; this.aiOnOut[k] = 0; this.aiOnGreen[k] = 0; this.axAwaitDrop[k] = false;
+        this.aBranch[k].clear(); this.aeMcColor[k] = COLOR.NONE; this.aiOnOut[k] = 0; this.aiOnGreen[k] = 0; this.axAwaitDrop[k] = false; this.axBayWait[k] = false;
       }
     }
+    this.xFreshStart = false;
 
     // 6. Zona 1: alimentación y unión
     if (this.rtS5.call(I.sMainDrop) && xAutoActive) {
@@ -553,7 +556,7 @@ export class Controller {
     let iWip = this.iOnMain + this.aBranch[1].iCount + this.aBranch[2].iCount;
     for (let k = 1; k <= 2; k++) iWip += (this.aeMcColor[k] !== COLOR.NONE ? 1 : 0) + (this.axAwaitDrop[k] ? 1 : 0);
     // Límite de trabajo en proceso: un crudo nuevo entra cuando una máquina termina otro
-    const xBaysFull = this.aBranch[1].iCount >= P.iBranchCapacity || this.aBranch[2].iCount >= P.iBranchCapacity || iWip >= P.iWipMax;
+    const xBaysFull = iWip >= P.iWipMax;
     let xMergeFree = xAutoRun && !I.sMainDrop && !this.xGapReq && !xBaysFull && this.iOnMain < P.iMainCapacity;
     for (let k = 1; k <= 2; k++) xMergeFree = xMergeFree && !this.afbFeed[k].xBusy && !this.axAwaitDrop[k];
     const axEmit = [null, false, false];
@@ -579,7 +582,7 @@ export class Controller {
     W.call({
       xEnable, xAutoMode: xAutoActive, xManualMode, xManPlus: H.manWSPlus, xManLeft: H.manWSLeft, xManRight: H.manWSRight,
       eColorAtRead: eColorRead, xPresence: I.sSorter,
-      xLidsFree: this.aBranch[1].iCount < P.iBranchCapacity, xBasesFree: this.aBranch[2].iCount < P.iBranchCapacity,
+      xLidsFree: this.aBranch[1].iCount < P.iBranchCapacity && !this.axBayWait[1], xBasesFree: this.aBranch[2].iCount < P.iBranchCapacity && !this.axBayWait[2],
       xLidsOnLeft: P.xLidsOnLeft, tSettle: P.tSorterSettle, tTimeout: P.tSorterTimeout, tEnter: P.tSorterEnter, tDeliver: P.tSorterDeliver, xReset: reset,
       xResetRule: xClearTracking && !xAutoActive,
     }, dt);
@@ -601,19 +604,20 @@ export class Controller {
 
     // 8. Zonas 3 y 4
     for (let k = 1; k <= 2; k++) {
-      // Una sola pieza en la bahía: tras pasar S8/S9 la faja espera a que el robot la tome
+      // Una sola pieza en la bahía; M4/M5 paran con retardo tBranchStopDelay
       this.aftEntry[k].call(axEntry[k]); this.artMcBusy[k].call(axMcBusy[k]);
-      if (this.aftEntry[k].Q && xAutoActive) this.axBayWait[k] = true;
+      if (this.aftEntry[k].Q && xAutoActive && P.xBayHold) this.axBayWait[k] = true;
       this.atonBayWait[k].call(this.axBayWait[k], P.tBayWait, dt);
-      if (this.artMcBusy[k].Q || this.atonBayWait[k].Q || !xAutoActive) this.axBayWait[k] = false;
+      if (this.artMcBusy[k].Q || this.atonBayWait[k].Q || !xAutoActive || !P.xBayHold) this.axBayWait[k] = false;
+      this.atonBranchHold[k].call(axEntry[k] || this.axBayWait[k], P.tBranchStopDelay, dt);
       this.afbBranch[k].call({
-        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.aBranch[k].iCount > 0, xHold: axEntry[k] || this.axBayWait[k],
+        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.aBranch[k].iCount > 0 || !!(this.fbSorter.axFeeding && this.fbSorter.axFeeding[k]), xHold: this.atonBranchHold[k].Q,
         xManualRun: axManBranch[k], tRunOn: P.tRunOn,
       }, dt);
       // Piezas perdidas o atascadas en la rama: aviso (alarma 25); la cola se vacía con Reset
-      this.atonBranchLost[k].call(xAutoActive && this.afbBranch[k].xMotor && this.aBranch[k].iCount > 0 && !axEntry[k], P.tMainLost, dt);
-      if (this.atonBranchLost[k].Q) { this.axBranchLost[k] = true; this.xEvtMainLost = true; }
-      if (this.axBranchLost[k] && reset) { this.aBranch[k].clear(); this.axBranchLost[k] = false; }
+      this.atonBranchLost[k].call(xAutoActive && this.afbBranch[k].xMotor && this.aBranch[k].iCount > 0 && !axEntry[k] && !this.atonBranchLost[k].Q, P.tBranchLost, dt);
+      if (this.atonBranchLost[k].Q) { this.aBranch[k].pop(); this.axBranchLost[k] = true; this.xEvtMainLost = true; }
+      if (this.axBranchLost[k] && reset) this.axBranchLost[k] = false;
       const M = this.afbMC[k];
       M.call({
         xEnable, xRun: xAutoActive, xManualMode, xManRun: axManMC[k], xProduceLids: k === 1,
@@ -630,12 +634,14 @@ export class Controller {
       }, dt);
       if (D.xDiverted) { this.aiOnOut[k] = Math.max(this.aiOnOut[k] - 1, 0); this.aiOnGreen[k]++; }
 
+      this.atofOutRun[k].call(M.xFinished || this.aiOnOut[k] > 0 || this.aeMcColor[k] !== COLOR.NONE, P.tOutRun, dt);
+      this.atofGreenRun[k].call(D.xDiverted || this.aiOnGreen[k] > 0, P.tOutRun, dt);
       this.afbOut[k].call({
-        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.aiOnOut[k] > 0 || this.aeMcColor[k] !== COLOR.NONE, xHold: D.xHoldBelt,
+        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.atofOutRun[k].Q, xHold: D.xHoldBelt,
         xManualRun: axManOut[k], tRunOn: P.tRunOn,
       }, dt);
       this.afbGreen[k].call({
-        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.aiOnGreen[k] > 0, xHold: false,
+        xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.atofGreenRun[k].Q, xHold: false,
         xManualRun: axManGreen[k], tRunOn: P.tRunOn,
       }, dt);
 

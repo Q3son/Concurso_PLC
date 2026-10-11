@@ -24,3 +24,8 @@ desktop.ini
 
 # Versiones de prueba de la escena (no se suben)
 factoryio/_pruebas/
+plc/codesys/_version_ayer/
+
+# Respaldos locales de CODESYS y escenas intermedias (no se suben)
+plc/codesys/project/SmartFactory_*.project
+factoryio/SmartFactory_TapasBases_v*.factoryio

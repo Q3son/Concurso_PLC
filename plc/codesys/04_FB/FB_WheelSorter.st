@@ -45,6 +45,7 @@ VAR_OUTPUT
     xErrTimeout   : BOOL;
     eStep         : E_SorterStep := E_SorterStep.IDLE;
     axNextToBases : ARRAY[1..2] OF BOOL;   (* [1] verde, [2] azul. FALSE = el proximo va a tapas *)
+    axFeeding     : ARRAY[1..2] OF BOOL;   (* [1] tapas, [2] bases: el sorter esta entregando a esa rama (su faja debe marchar) *)
 END_VAR
 VAR
     eColor        : E_Color;
@@ -182,4 +183,6 @@ ELSE
 END_IF
 
 xWaitingBranch := xAutoMode AND (eStep = E_SorterStep.IDLE) AND xPartAtRead;
+axFeeding[1] := xMoving AND (eBranch = E_Branch.LIDS);
+axFeeding[2] := xMoving AND (eBranch = E_Branch.BASES);
 tpQuiet(IN := xDone, PT := tDeliver);
