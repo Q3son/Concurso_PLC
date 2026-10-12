@@ -1,15 +1,17 @@
 // Diagnóstico: muestra los dispositivos expuestos por el servidor OPC UA de CODESYS.
 // Uso: npm run browse
 import 'dotenv/config';
-import { OPCUAClient, MessageSecurityMode, SecurityPolicy, UserTokenType } from 'node-opcua';
+import { OPCUAClient, UserTokenType } from 'node-opcua';
+import { securityFromEnv } from './opcua-client.js';
 
 const endpoint = process.env.OPCUA_ENDPOINT || 'opc.tcp://localhost:4840';
 const client = OPCUAClient.create({
-  securityMode: MessageSecurityMode.None, securityPolicy: SecurityPolicy.None,
+  ...securityFromEnv(),
   endpointMustExist: false, connectionStrategy: { maxRetry: 0 },
 });
 
 try {
+  console.log(`Conectando a ${endpoint} (seguridad: ${process.env.OPCUA_SECURITY || 'none'}, usuario: ${process.env.OPCUA_USER || 'anonimo'})`);
   await client.connect(endpoint);
   const identity = process.env.OPCUA_USER
     ? { type: UserTokenType.UserName, userName: process.env.OPCUA_USER, password: process.env.OPCUA_PASSWORD ?? '' }

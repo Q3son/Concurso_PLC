@@ -223,15 +223,17 @@ export class View2D {
     for (const [id, k, busyKey, errKey, doorKey, progKey] of [
       ['MC1', 'mc1', 'mc1Busy', 'mc1Error', 'mc1Opened', 'mc1Progress'],
       ['MC2', 'mc2', 'mc2Busy', 'mc2Error', 'mc2Opened', 'mc2Progress']]) {
-      const busy = !!I[busyKey], err = !!I[errKey] || !!I[doorKey];
       const prog = Math.max(0, Math.min(100, I[progKey] ?? 0));
+      // La puerta abierta solo es falla si hay mecanizado en curso (igual que las alarmas 15/16 del PLC)
+      const doorFault = !!I[doorKey] && prog > 0 && prog < 100;
+      const busy = !!I[busyKey], err = !!I[errKey] || doorFault;
       const [x1, , x2] = MACHINES[id].rect;
       this.q(`#${k}-bar`).setAttribute('width', String(((m(x2 - x1) - 16) * prog) / 100));
       this.q(`#${k}`).classList.toggle('busy', busy);
       this.q(`#${k}`).classList.toggle('fault', err);
       this.q(`#${k}-led`).classList.toggle('on', !!O[`${k}Start`]);
       const st = snap.machines?.[id]?.state;
-      const label = err ? (I[doorKey] ? 'Puerta abierta' : 'Error') : busy
+      const label = err ? (doorFault ? 'Puerta abierta' : 'Error') : busy
         ? ({ loading: 'Cargando', machining: `Mecanizando ${Math.round(prog)} %`, unloading: 'Descargando' }[st] || `Ocupada ${Math.round(prog)} %`)
         : O[`${k}Start`] ? 'Esperando pieza' : 'Detenida';
       this.q(`#${k}-state`).textContent = label;

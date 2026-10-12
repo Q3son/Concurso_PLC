@@ -86,12 +86,23 @@ Compila con **F11**: debe quedar con 0 errores. `FB_FeederStation` y `FB_ColorDi
 
 ## 4.5 OPC UA para el tablero
 
-1. Clic derecho en *Application > Add Object > Symbol Configuration*.
-2. Marca **Support OPC UA features**.
-3. Pulsa **Build** y marca `GVL_IO`, `GVL_HMI`, `GVL_Param` y `GVL_Alarm`
-   (acceso lectura/escritura en `GVL_HMI`).
-4. Compila y descarga. El servidor OPC UA queda en `opc.tcp://localhost:4840`.
-5. Si el runtime exige usuario, pon las credenciales en `hmi/.env` (`OPCUA_USER`, `OPCUA_PASSWORD`).
+Probado en CODESYS V3.5 SP22 con gestion de usuarios activa (usuario `admin`).
+
+1. Clic derecho en *Application > Agregar objeto > Configuracion de simbolos*, marca
+   **Compatible con caracteristicas OPC UA** (diseno optimizado).
+2. Pulsa **Crear** y marca `GVL_HMI`, `GVL_IO`, `GVL_Param` y `GVL_Alarm` (lectura/escritura por defecto).
+3. Compila, inicia sesion con **descarga** y F5. El servidor queda en `opc.tcp://localhost:4840`.
+4. **Certificado del servidor:** *Ver > Pantalla de seguridad > Dispositivos > Device*, selecciona
+   **Servidor OPC UA (no disponible)** y pulsa **Crear nuevo certificado**. Reinicia el PLC
+   (bandeja: Stop PLC / Start PLC). Sin certificado el servidor no ofrece ningun inicio de sesion
+   y con gestion de usuarios SP22 solo acepta usuario y contrasena por canal cifrado.
+5. En `hmi/.env`: `OPCUA_USER=admin`, `OPCUA_PASSWORD=...`, `OPCUA_SECURITY=signencrypt`.
+6. `node src/opcua-endpoints.js` lista lo que ofrece el servidor (debe aparecer
+   `SignAndEncrypt / Basic256Sha256 -> UserName`).
+7. `npm run browse`: la primera vez falla con `BadSecurityChecksFailed`. En la Pantalla de seguridad,
+   *Certificados > En cuarentena*, arrastra **NodeOPCUA-Client** a **De confianza** y repite.
+   Debe listar el dispositivo `CODESYS Control Win V3 x64`.
+8. `npm start` y abre <http://localhost:3000>.
 
 ## 4.6 Ejecutar
 
@@ -132,3 +143,5 @@ Enlaza botones a `GVL_HMI.xCmdStart`, `xCmdStop`, `xCmdReset` (tipo *Tap*, valor
 | Y03/Y04 no empujan el verde | Visión en el tipo equivocado | S10 = *Green Product Lid*, S11 = *Green Product Base* |
 | Error de compilación en `TO_INT(eState)` | Versión antigua con enums estrictos | Quita `{attribute 'strict'}` de los DUT de enumeración |
 | El tablero no encuentra `GVL_HMI` | Falta Symbol Configuration con OPC UA | Paso 4.5 y `npm run browse` |
+| `Cannot find USERNAME/ANONYMOUS user token policy` | El servidor OPC UA no tiene certificado | Paso 4.5.4 (crear certificado y reiniciar el PLC) |
+| `BadSecurityChecksFailed` | CODESYS no confia en el certificado del tablero | Paso 4.5.7 (mover de cuarentena a confianza) |

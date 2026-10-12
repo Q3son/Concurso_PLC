@@ -302,7 +302,8 @@ export class View3D {
       for (const [id, M] of Object.entries(this.machines)) {
         const k = id.toLowerCase();
         const st = snap.machines?.[id]?.state ?? (I[`${k}Busy`] ? 'machining' : 'idle');
-        const err = I[`${k}Error`] || I[`${k}Opened`];
+        const pr = I[`${k}Progress`] ?? 0;
+        const err = I[`${k}Error`] || (I[`${k}Opened`] && pr > 0 && pr < 100);
         const tgt = st === 'loading' ? 1.2 : st === 'unloading' ? -1.2 : 0;
         M.shoulder.rotation.y += (tgt - M.shoulder.rotation.y) * Math.min(1, dt * 3);
         const reach = st === 'machining' ? -0.2 : 0.35;

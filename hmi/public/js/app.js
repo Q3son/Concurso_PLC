@@ -29,7 +29,10 @@ function startLive() {
   let opened = false;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
-  const fallback = setTimeout(() => { if (!opened) { ws.close(); startDemo(); } }, 2500);
+  // Servido por server.js: nunca caer a la simulacion local; reintentar hasta conectar con el servidor
+  const fallback = setTimeout(() => {
+    if (!opened) { ws.close(); showNotice('Conectando con el servidor del tablero...', 2000); setTimeout(startLive, 2000); }
+  }, 2500);
   ws.onopen = () => { opened = true; clearTimeout(fallback); mode = 'live'; };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
@@ -247,7 +250,8 @@ function renderKpi() {
   if (K.runTime > 30 && Math.max(u1, u2) >= 85) {
     const id = u1 >= u2 ? 'MC1' : 'MC2';
     const cyc = id === 'MC1' ? K.cycleMC1 : K.cycleMC2;
-    const cap = cyc > 0 ? (2 * 60) / cyc : 0;   // la regla de alternancia reparte 50/50 entre ramas
+    // la regla de alternancia reparte 50/50 entre ramas; ciclos fuera de rango (maquina ocupada sin parar) no se usan
+    const cap = cyc > 1 && cyc < 30 ? (2 * 60) / cyc : 0;
     msg = `${id} limita la celda${cap ? `: ciclo ${fmt(cyc, 1)} s, máximo teórico ≈ ${fmt(cap, 1)} productos/min` : ''}.`;
   }
   $('#bottleneck').textContent = msg;
@@ -268,7 +272,8 @@ function renderProcess() {
   const I = snap.inputs || {};
   for (const [id, k, colorKey] of [['MC1', 'mc1', 'mc1Color'], ['MC2', 'mc2', 'mc2Color']]) {
     const c = snap[colorKey];
-    $(`#p${id}`).textContent = I[`${k}Error`] ? 'error' : I[`${k}Opened`] ? 'puerta abierta'
+    const pr = I[`${k}Progress`] ?? 0;
+    $(`#p${id}`).textContent = I[`${k}Error`] ? 'error' : (I[`${k}Opened`] && pr > 0 && pr < 100) ? 'puerta abierta'
       : I[`${k}Busy`] ? `mecanizando ${COLOR_NAME[c] ?? ''} ${Math.round(I[`${k}Progress`] ?? 0)} %` : 'libre';
   }
 }

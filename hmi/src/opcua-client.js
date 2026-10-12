@@ -6,6 +6,16 @@ import { READ_TAGS, COMMANDS, setPath } from './tags.js';
 
 const isGood = (sc) => !!sc && sc.value === 0;
 
+// Seguridad del canal: none (por defecto) | sign | signencrypt (Basic256Sha256).
+// CODESYS SP22 solo acepta usuario y contrasena por un canal cifrado.
+export function securityFromEnv(env = process.env) {
+  const mode = String(env.OPCUA_SECURITY || 'none').toLowerCase();
+  if (mode === 'signencrypt') return { securityMode: MessageSecurityMode.SignAndEncrypt, securityPolicy: SecurityPolicy.Basic256Sha256 };
+  if (mode === 'sign') return { securityMode: MessageSecurityMode.Sign, securityPolicy: SecurityPolicy.Basic256Sha256 };
+  return { securityMode: MessageSecurityMode.None, securityPolicy: SecurityPolicy.None };
+}
+
+
 const CODESYS_NS_URI = 'CODESYSSPV3/3S/IecVarAccess';
 const DEVICE_CANDIDATES = [
   'CODESYS Control Win V3 x64',
@@ -34,9 +44,7 @@ export class PlcClient {
 
   async connect() {
     this.client = OPCUAClient.create({
-      applicationName: 'SmartFactoryHMI',
-      securityMode: MessageSecurityMode.None,
-      securityPolicy: SecurityPolicy.None,
+      ...securityFromEnv(),
       endpointMustExist: false,
       connectionStrategy: { initialDelay: 500, maxRetry: 0 },
       requestedSessionTimeout: 60000,
@@ -70,7 +78,12 @@ export class PlcClient {
 
   async readAll() {
     const nodes = READ_TAGS.map(([, path]) => ({ nodeId: this.nodeId(path), attributeId: AttributeIds.Value }));
-    const values = await this.session.read(nodes);
+    // CODESYS limita los nodos por lectura (BadTooManyOperations): se lee en bloques
+    const chunk = Math.max(1, Number(process.env.OPCUA_CHUNK) || 40);
+    const values = [];
+    for (let i = 0; i < nodes.length; i += chunk) {
+      values.push(...await this.session.read(nodes.slice(i, i + chunk)));
+    }
     const snap = { source: 'plc', connected: true, ts: Date.now() };
     let bad = 0;
     values.forEach((dv, i) => {
