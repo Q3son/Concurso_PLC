@@ -260,6 +260,7 @@ test('el selector girado durante una emergencia se aplica al rearmar (no se pier
 
 test('piezas perdidas en M3: el seguimiento se corrige solo y la unión no queda bloqueada', () => {
   const s = started();
+  s.plc.P.xWarnLost = true;            // con el aviso activado
   s.run(0.5);                             // ya en marcha (el arranque sincroniza el seguimiento)
   s.plc.iOnMain = 5;                      // 5 piezas "fantasma" (cayeron de la faja): M3 llena en la cuenta
   s.run(10);
@@ -286,6 +287,7 @@ test('S7 no ve la pieza desviada: el sorter la entrega por tiempo, sin falla ni 
 
 test('piezas fantasma en una rama: se descuentan solas y la celda no se queda esperando', () => {
   const s = started();
+  s.plc.P.xWarnLost = true;            // con el aviso activado
   s.run(5);
   for (let i = 0; i < 3; i++) s.plc.aBranch[1].push(1);   // 3 tapas "fantasma" (conteo desfasado)
   s.run(120);
@@ -306,4 +308,41 @@ test('al arrancar desde IDLE se borran las piezas fantasma de la corrida anterio
   assert.equal(s.plc.aBranch[1].iCount + s.plc.aBranch[2].iCount + s.plc.iOnMain, 0, 'seguimiento sincronizado');
   s.run(10);
   assert.ok(s.plc.audiFed[1] + s.plc.audiFed[2] > 0, 'alimenta de inmediato, sin esperar a los vigilantes');
+});
+
+test('alimentación por rama libre (sin alternancia de máquina): entra el color con rama libre', () => {
+  const s = started({ seed: 5 });
+  s.plc.P.xAltFeed = false;
+  // retener la unión hasta que las dos fajas tengan pieza lista
+  for (let i = 0; i < 6000 && !(s.plc.afbFeed[1].xReady && s.plc.afbFeed[2].xReady); i++) { s.plc.xGapReq = true; s.step(0.01); }
+  assert.ok(s.plc.afbFeed[1].xReady && s.plc.afbFeed[2].xReady, 'ambas fajas con pieza lista');
+  s.plc.xGapReq = false;
+  const W = s.plc.fbSorter;
+  W.axNextToBases[1] = false;                         // próximo verde -> tapas
+  W.axNextToBases[2] = true;                          // próximo azul  -> bases
+  s.plc.axBayWait[1] = true;                          // bahía de tapas ocupada
+  s.plc.iTurn = 1;                                    // por turno tocaría el verde
+  // mantener la regla fija mientras se espera el próximo empuje
+  const fix = () => { W.axNextToBases[1] = false; W.axNextToBases[2] = true; s.plc.axBayWait[1] = true; s.plc.iTurn = 1; };
+  const fed0 = [s.plc.audiLotFed[1], s.plc.audiLotFed[2]];
+  for (let i = 0; i < 6000 && s.plc.audiLotFed[1] + s.plc.audiLotFed[2] === fed0[0] + fed0[1]; i++) {
+    fix(); s.step(0.01);
+  }
+  assert.equal(s.plc.audiLotFed[2], fed0[1] + 1, 'entra el azul (su rama de bases está libre)');
+  assert.equal(s.plc.audiLotFed[1], fed0[0], 'el verde espera: su rama de tapas está ocupada');
+});
+
+test('alimentación por máquina alterna: los crudos van intercalados a MC1 y MC2', () => {
+  const s = started({ seed: 9 });
+  const W = s.plc.fbSorter;
+  const dests = [];
+  for (let i = 0; i < 24000; i++) {                  // 240 s
+    s.step(0.01);
+    if (W.xDone) dests.push(W.eDoneBranch);
+  }
+  assert.ok(dests.length >= 10, `piezas clasificadas: ${dests.length}`);
+  let alternas = 0;
+  for (let i = 1; i < dests.length; i++) if (dests[i] !== dests[i - 1]) alternas++;
+  assert.ok(alternas / (dests.length - 1) >= 0.9, `destinos intercalados (${alternas}/${dests.length - 1}): ${dests.join('')}`);
+  assert.equal(s.plant.sortingErrors, 0);
 });

@@ -13,8 +13,8 @@ import { STATE, PUSHER_STEP, SORTER_STEP, COLOR, BRANCH, ALARMS, colorFromSensor
 export const DEFAULT_PARAM = Object.freeze({
   ALARM_COUNT: 25, FIFO_SIZE: 16, N_FEEDERS: 2, N_LINES: 2, STOP_IS_NC: true, ESTOP_IS_NC: true,
   tPusherTimeout: 3.0, tTransferTimeout: 4.0, tFeederCenter: 0.5, tDiverterCenter: 0.3,
-  tMergeGap: 1.5, tSorterSettle: 0.3, tSorterTimeout: 10.0, tSorterEnter: 2.0, tSorterDeliver: 4.0, tSorterWait: 30.0, tMainLost: 20.0, tBranchLost: 13.0, tBranchStopDelay: 20.0, tOutRun: 10.0, tBayWait: 25.0, xBayHold: true, tJam: 5.0,
-  tDrainTimeout: 90.0, tRunOn: 2.0, iMainCapacity: 1, iWipMax: 6, iBranchCapacity: 1,
+  tMergeGap: 2.25, tSorterSettle: 0.3, tSorterTimeout: 10.0, tSorterEnter: 2.0, tSorterDeliver: 4.0, tSorterWait: 30.0, tMainLost: 20.0, tBranchLost: 13.0, xWarnLost: false, tBranchStopDelay: 33.0, tOutRun: 10.0, tBayWait: 25.0, xBayHold: true, xAltFeed: true, xSmartFeed: true, tJam: 5.0,
+  tDrainTimeout: 90.0, tRunOn: 2.0, iMainCapacity: 2, iWipMax: 6, iBranchCapacity: 1,
   xLidsOnLeft: true, xHoldOutOnPush: true, uiLotGreen: 0, uiLotBlue: 0,
 });
 
@@ -393,7 +393,7 @@ export class Controller {
     this.xLotCompleted = false; this.audiLotFed = [null, 0, 0]; this.audiFed = [null, 0, 0];
     this.afbFeed = [null, new FB_FeederStation(), new FB_FeederStation()];
     this.axAwaitDrop = [null, false, false]; this.atonAwait = [null, new TON(), new TON()]; this.atonDoor = [null, new TON(), new TON()];
-    this.iTurn = 1; this.xGapReq = false; this.tonGap = new TON(); this.rtS5 = new R_TRIG();
+    this.iTurn = 1; this.iLastDest = 2; this.axPredBases = [null, false, false]; this.xGapReq = false; this.tonGap = new TON(); this.rtS5 = new R_TRIG();
     this.iOnMain = 0; this.fbM3 = new FB_Conveyor(); this.fbSorter = new FB_WheelSorter(); this.tonSorterWait = new TON();
     this.aBranch = [null, new Fifo(this.P.FIFO_SIZE), new Fifo(this.P.FIFO_SIZE)];
     this.aeMcColor = [null, COLOR.NONE, COLOR.NONE];
@@ -477,7 +477,7 @@ export class Controller {
     }
     setA(10, this.atonAwait[1].Q || this.atonAwait[2].Q);
     setA(11, this.fbSorter.xErrUnknown); setA(12, this.fbSorter.xErrTimeout);
-    setA(21, this.xEvtStartBlocked); setA(22, this.tonSorterWait.Q); setA(23, this.xEvtQueueFull); setA(25, this.xEvtMainLost);
+    setA(21, this.xEvtStartBlocked); setA(22, this.tonSorterWait.Q); setA(23, this.xEvtQueueFull); setA(25, this.xEvtMainLost && P.xWarnLost);
     setA(24, !I.fioRunning);
     this.fbAlarm.call(reset);
     this.xEvtMainLost = false; this.xEvtStartBlocked = false; this.xEvtQueueFull = false;
@@ -540,6 +540,7 @@ export class Controller {
       for (let k = 1; k <= 2; k++) {
         this.aBranch[k].clear(); this.aeMcColor[k] = COLOR.NONE; this.aiOnOut[k] = 0; this.aiOnGreen[k] = 0; this.axAwaitDrop[k] = false; this.axBayWait[k] = false;
       }
+      this.iLastDest = 2;
     }
     this.xFreshStart = false;
 
@@ -560,16 +561,31 @@ export class Controller {
     let xMergeFree = xAutoRun && !I.sMainDrop && !this.xGapReq && !xBaysFull && this.iOnMain < P.iMainCapacity;
     for (let k = 1; k <= 2; k++) xMergeFree = xMergeFree && !this.afbFeed[k].xBusy && !this.axAwaitDrop[k];
     const axEmit = [null, false, false];
+    // Alimentación por máquina alterna (MC1, MC2, MC1...) y por rama libre (ver PLC_PRG)
+    const axDestFree = [null, false, false], aiDest = [null, 1, 1], axWant = [null, false, false];
+    if (this.iOnMain === 0 && !this.axAwaitDrop[1] && !this.axAwaitDrop[2] && this.fbSorter.eStep === SORTER_STEP.IDLE) {
+      this.axPredBases = [null, this.fbSorter.axNextToBases[1], this.fbSorter.axNextToBases[2]];
+    }
+    for (let k = 1; k <= 2; k++) {
+      const dest = this.axPredBases[k] ? 2 : 1;
+      aiDest[k] = dest;
+      axDestFree[k] = this.aBranch[dest].iCount < P.iBranchCapacity && !this.axBayWait[dest];
+      axWant[k] = P.xAltFeed && dest !== this.iLastDest;
+    }
     for (let k = 1; k <= 2; k++) {
       const j = 3 - k;
-      const permit = xMergeFree && axAllow[k] && (this.iTurn === k || !this.afbFeed[j].xReady || !axAllow[j]);
+      let prefMe = axWant[k] && !axWant[j], prefOther = axWant[j] && !axWant[k];
+      if (axWant[k] === axWant[j] && P.xSmartFeed) { prefMe = axDestFree[k] && !axDestFree[j]; prefOther = axDestFree[j] && !axDestFree[k]; }
+      const onlyOther = prefOther && this.afbFeed[j].xReady && axAllow[j];
+      const onlyMe = prefMe;
+      const permit = xMergeFree && axAllow[k] && !onlyOther && (this.iTurn === k || !this.afbFeed[j].xReady || !axAllow[j] || onlyMe);
       const F = this.afbFeed[k];
       F.call({
         xEnable, xFeed: xAutoRun, xManualMode, xManBelt: axManFeedBelt[k], xManPush: axManFeedPush[k],
         xPartAtEnd: axPartAtEnd[k], xPushPermit: permit, xFrontLimit: axFeedFront[k], xBackLimit: axFeedBack[k],
         tCenter: P.tFeederCenter, tTimeout: P.tPusherTimeout, xReset: reset,
       }, dt);
-      if (F.xPushStart) { xMergeFree = false; this.iTurn = j; this.axAwaitDrop[k] = true; this.audiLotFed[k]++; }
+      if (F.xPushStart) { xMergeFree = false; this.iTurn = j; this.iLastDest = aiDest[k]; this.axPredBases[k] = !this.axPredBases[k]; this.axAwaitDrop[k] = true; this.audiLotFed[k]++; }
       if (reset) this.axAwaitDrop[k] = false;
       this.atonAwait[k].call(this.axAwaitDrop[k] && xEnable && this.fbM3.xMotor, P.tTransferTimeout, dt);
       axEmit[k] = xEnable && ((xAutoRun && axAllow[k] && !xBaysFull && F.xBelt) || (xManualMode && axManEmit[k]));
@@ -634,7 +650,7 @@ export class Controller {
       }, dt);
       if (D.xDiverted) { this.aiOnOut[k] = Math.max(this.aiOnOut[k] - 1, 0); this.aiOnGreen[k]++; }
 
-      this.atofOutRun[k].call(M.xFinished || this.aiOnOut[k] > 0 || this.aeMcColor[k] !== COLOR.NONE, P.tOutRun, dt);
+      this.atofOutRun[k].call(M.xFinished || axMcBusy[k] || this.aiOnOut[k] > 0 || this.aeMcColor[k] !== COLOR.NONE, P.tOutRun, dt);
       this.atofGreenRun[k].call(D.xDiverted || this.aiOnGreen[k] > 0, P.tOutRun, dt);
       this.afbOut[k].call({
         xEnable, xManualMode, xAutoMode: xAutoActive, xDemand: this.atofOutRun[k].Q, xHold: D.xHoldBelt,

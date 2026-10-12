@@ -32,6 +32,16 @@ VAR
     xModeAutoReq     : BOOL;
     xModeManualReq   : BOOL;
     xClearTracking   : BOOL;
+    axDestFree       : ARRAY[1..GVL_Param.N_FEEDERS] OF BOOL;  (* La rama del proximo crudo de esa faja tiene cupo *)
+    iDest            : INT;
+    xOnlyOther       : BOOL;
+    xOnlyMe          : BOOL;
+    xPrefMe          : BOOL;
+    xPrefOther       : BOOL;
+    aiDest           : ARRAY[1..GVL_Param.N_FEEDERS] OF INT;   (* Rama del proximo crudo de esa faja (1 tapas, 2 bases) *)
+    axWantDest       : ARRAY[1..GVL_Param.N_FEEDERS] OF BOOL;  (* Su destino es la maquina que toca *)
+    axPredBases      : ARRAY[1..GVL_Param.N_FEEDERS] OF BOOL;  (* Destino previsto del proximo crudo de cada color *)
+    iLastDest        : INT := 2;      (* Ultima maquina despachada; 2 = el primero va a tapas *)
     xFreshStart      : BOOL;          (* Arranque desde IDLE: la linea esta vacia, se sincroniza el seguimiento *)
     rtFioRun         : R_TRIG;        (* Factory I/O vuelve a Play: la escena se reinicio sin piezas *)
     xResetCounters   : BOOL;
@@ -304,7 +314,7 @@ GVL_Alarm.aAlarm[21].xCondition := xEvtStartBlocked;
 GVL_Alarm.aAlarm[22].xCondition := tonSorterWait.Q;
 GVL_Alarm.aAlarm[23].xCondition := xEvtQueueFull;
 GVL_Alarm.aAlarm[24].xCondition := NOT GVL_IO.xFio_Running;
-GVL_Alarm.aAlarm[25].xCondition := xEvtMainLost;
+GVL_Alarm.aAlarm[25].xCondition := xEvtMainLost AND GVL_Param.xWarnLost;   (* La correccion se hace igual; el aviso es opcional *)
 
 fbAlarm(xReset := tpReset.Q, aAlarm := GVL_Alarm.aAlarm);
 
@@ -419,6 +429,7 @@ IF (xClearTracking AND NOT xAutoActive) OR xFreshStart OR rtFioRun.Q THEN
         axAwaitDrop[k] := FALSE;
         axBayWait[k]   := FALSE;
     END_FOR
+    iLastDest := 2;
 END_IF
 xFreshStart := FALSE;
 
@@ -465,10 +476,43 @@ FOR k := 1 TO GVL_Param.N_FEEDERS DO
     xMergeFree := xMergeFree AND NOT afbFeed[k].xBusy AND NOT axAwaitDrop[k];
 END_FOR
 
+(* Alimentacion por maquina alterna (MC1, MC2, MC1, MC2...) y por rama libre.
+   Con iMainCapacity = 2 entra un segundo crudo tMergeGap despues del primero: los dos viajan juntos
+   por M3, el sorter los entrega uno tras otro (uno a cada maquina) y ninguna espera: una cola sin
+   sensores extra, solo con tiempos.
+   La regla del jurado ya fija a que rama ira el proximo crudo de cada color (axNextToBases).
+   1) Maquina alterna: se elige el color cuyo proximo destino es la maquina contraria a la ultima
+      despachada. Asi las dos maquinas reciben piezas intercaladas y trabajan en paralelo:
+      verde->MC1 con azul->MC2, luego verde->MC2 con azul->MC1 (secuencia V-tapa, V-base, A-tapa,
+      A-base...). Cada color sigue alternando tapas/bases: solo cambia el orden de entrada.
+   2) Si los dos colores irian a la misma maquina, entra el que tenga su rama libre.
+   3) Si sigue empatado, se respeta el turno normal de la union. *)
+(* Con dos piezas en M3 la regla todavia no conto la que va en camino: se usa un destino previsto
+   por color que avanza al empujar y se resincroniza con el sorter cuando M3 queda vacia. *)
+IF (iOnMain = 0) AND NOT axAwaitDrop[1] AND NOT axAwaitDrop[2]
+   AND (fbSorter.eStep = E_SorterStep.IDLE) THEN
+    axPredBases[1] := fbSorter.axNextToBases[1];
+    axPredBases[2] := fbSorter.axNextToBases[2];
+END_IF
+FOR k := 1 TO GVL_Param.N_FEEDERS DO
+    IF axPredBases[k] THEN iDest := 2; ELSE iDest := 1; END_IF
+    aiDest[k]     := iDest;
+    axDestFree[k] := (aBranch[iDest].iCount < GVL_Param.iBranchCapacity) AND NOT axBayWait[iDest];
+    axWantDest[k] := GVL_Param.xAltFeed AND (iDest <> iLastDest);
+END_FOR
+
 FOR k := 1 TO GVL_Param.N_FEEDERS DO
     j := 3 - k;   (* La otra faja *)
-    axPermit[k] := xMergeFree AND axAllow[k]
-                   AND ((iTurn = k) OR NOT afbFeed[j].xReady OR NOT axAllow[j]);
+    xPrefMe    := axWantDest[k] AND NOT axWantDest[j];
+    xPrefOther := axWantDest[j] AND NOT axWantDest[k];
+    IF (axWantDest[k] = axWantDest[j]) AND GVL_Param.xSmartFeed THEN
+        xPrefMe    := axDestFree[k] AND NOT axDestFree[j];
+        xPrefOther := axDestFree[j] AND NOT axDestFree[k];
+    END_IF
+    xOnlyOther := xPrefOther AND afbFeed[j].xReady AND axAllow[j];
+    xOnlyMe    := xPrefMe;
+    axPermit[k] := xMergeFree AND axAllow[k] AND NOT xOnlyOther
+                   AND ((iTurn = k) OR NOT afbFeed[j].xReady OR NOT axAllow[j] OR xOnlyMe);
     afbFeed[k](xEnable     := xEnable,
                xFeed       := xAutoRun,
                xManualMode := xManualMode,
@@ -484,6 +528,8 @@ FOR k := 1 TO GVL_Param.N_FEEDERS DO
     IF afbFeed[k].xPushStart THEN
         xMergeFree     := FALSE;       (* La otra faja no puede empujar en este mismo ciclo *)
         iTurn          := j;           (* El turno pasa a la otra faja *)
+        iLastDest      := aiDest[k];   (* Maquina a la que ira esta pieza *)
+        axPredBases[k] := NOT axPredBases[k];   (* El proximo de este color ira a la otra rama *)
         axAwaitDrop[k] := TRUE;
         audiLotFed[k]  := audiLotFed[k] + 1;
     END_IF
@@ -647,7 +693,9 @@ FOR k := 1 TO GVL_Param.N_LINES DO
     (* Salidas: marchan con productos contados o mientras la maquina tiene pieza, y ademas
        tOutRun despues de cada producto que llega (maquina termina / empujador desvia). Asi un
        conteo desfasado nunca deja un producto detenido sobre la faja, y vacias se detienen. *)
-    atofOutRun[k](IN := afbMC[k].xFinished OR (aiOnOut[k] > 0) OR (aeMcColor[k] <> E_Color.NONE),
+    (* Tambien mientras la maquina esta ocupada: el robot puede dejar el producto en la bahia de salida
+       en cualquier momento del ciclo y la faja debe estar andando para sacarlo *)
+    atofOutRun[k](IN := afbMC[k].xFinished OR axMcBusy[k] OR (aiOnOut[k] > 0) OR (aeMcColor[k] <> E_Color.NONE),
                   PT := GVL_Param.tOutRun);
     atofGreenRun[k](IN := afbDiv[k].xDiverted OR (aiOnGreen[k] > 0), PT := GVL_Param.tOutRun);
     afbOut[k](xEnable     := xEnable,

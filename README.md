@@ -30,8 +30,8 @@ por color, máquinas de tapas/bases, segregación y conteo) está trazada a su c
 | ----------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Funcionalidad y lógica | 30 % | Máquina de estados, unión con turno y confirmación, regla del sorter verificada pieza por pieza, lote X/Y, 24 alarmas con causa y solución |
 | Complejidad y HMI       | 20 % | 34 entradas, 32 salidas, 3 registros; wheel sorter y centros de mecanizado; tablero ISA-101 con gemelo 3D                                      |
-| Calidad del código     | 20 % | IEC 61131-3 en ST: 8 FB reutilizables en arreglos, enums estrictos, GVL por función, sin números mágicos; 23 pruebas automáticas en CI     |
-| Optimización           | 15 % | **≈ 3 productos/min sostenidos en planta** (100 en 33 min, MC1 al 89 %), cero detenciones ([análisis](docs/09-optimizacion.md)) |
+| Calidad del código     | 20 % | IEC 61131-3 en ST: 8 FB reutilizables en arreglos, enums estrictos, GVL por función, sin números mágicos; 25 pruebas automáticas en CI     |
+| Optimización           | 15 % | **≈ 3,4 productos/min sostenidos en planta** (67 en 20 min, MC1 96 % / MC2 90 %), alimentación alterna MC1/MC2 ([análisis](docs/09-optimizacion.md)) |
 | Sustentación           | 15 % | [Guion de 5 minutos](docs/05-video-y-final.md) y [protocolo de pruebas](docs/06-pruebas.md)                                                      |
 
 ## Inicio rápido: la demo en 1 minuto
@@ -130,7 +130,7 @@ smart-factory-challenge/
 cd hmi && npm test
 ```
 
-23 pruebas: la secuencia completa, la regla del wheel sorter pieza por pieza, la unión, el lote,
+25 pruebas: la secuencia completa, la regla del wheel sorter pieza por pieza, la unión, el lote,
 parada controlada, emergencia, fallas, modo manual, robustez frente a parámetros extremos y la
 **coherencia entre los archivos `.st` y el tablero** (nombres, direcciones Modbus, parámetros y
 alarmas). Se ejecutan en GitHub Actions en cada push y en cada *pull request*.
