@@ -4,7 +4,7 @@
 
 <a href="https://q3son.github.io/demos/smart-factory/?view=3d"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/demo-still.webp"><img src="docs/img/demo.webp" width="100%" alt="Operator dashboard of the cell: conveyors carry green and blue cubes to two machining centers until someone presses the emergency stop and everything halts"></picture></a>
 
-PLC program, operator dashboard and digital twin of a cell that sorts parts by color and machines them into lids and bases. Built by a student team for the Smart Factory Challenge at HRFEST 2026.
+PLC program, operator dashboard and digital twin of a cell that sorts parts by color and machines them into lids and bases. I designed and built it on my own for the Smart Factory Challenge at HRFEST 2026.
 
 **[Run it in your browser](https://q3son.github.io/demos/smart-factory/?view=3d)**: start the line, jam a pusher, press the emergency stop. Nothing to install.
 
@@ -79,6 +79,6 @@ npm start                 # connects to opc.tcp://localhost:4840
 
 CODESYS V3.5, Structured Text, Factory I/O, Modbus TCP, OPC UA, Node.js, WebSocket, Three.js, Arduino and GitHub Actions.
 
-## Credits
+## Author
 
-Team project for the Smart Factory Challenge, HRFEST 2026. Maintained by [Edson Subia](https://github.com/Q3son), who also takes [freelance and remote work](https://q3son.github.io). Contributions are welcome: see the [guide](CONTRIBUTING.md) and the [changelog](CHANGELOG.md). [MIT license](LICENSE).
+Designed and built by [Edson Subia](https://github.com/Q3son). I take [freelance and remote work](https://q3son.github.io). Contributions are welcome: see the [guide](CONTRIBUTING.md) and the [changelog](CHANGELOG.md). [MIT license](LICENSE).
