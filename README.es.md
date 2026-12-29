@@ -5,7 +5,7 @@
 <a href="https://q3son.github.io/demos/smart-factory/?view=3d"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/demo-still.webp"><img src="docs/img/demo.webp" width="100%" alt="Tablero de la celda: las fajas llevan cubos verdes y azules a dos centros de mecanizado hasta que alguien presiona el paro de emergencia y todo se detiene"></picture></a>
 
 Programa de PLC, tablero de control y gemelo digital de una celda que clasifica piezas por color y las mecaniza.
-Es la solución del equipo para el Smart Factory Challenge de HRFEST 2026. **[Pruébala en tu navegador](https://q3son.github.io/demos/smart-factory/?view=3d)**, sin instalar nada.
+Lo diseñé y construí yo solo para el Smart Factory Challenge de HRFEST 2026. **[Pruébala en tu navegador](https://q3son.github.io/demos/smart-factory/?view=3d)**, sin instalar nada.
 
 ## Qué hace
 
@@ -142,7 +142,7 @@ alarmas). Se ejecutan en GitHub Actions en cada push y en cada *pull request*.
 
 ## Autoría
 
-Proyecto en equipo para el Smart Factory Challenge, HRFEST 2026. Repositorio mantenido por [Edson Subia](https://github.com/Q3son).
+Diseñado y construido por [Edson Subia](https://github.com/Q3son) para el Smart Factory Challenge, HRFEST 2026.
 
 Cómo colaborar: [CONTRIBUTING.md](CONTRIBUTING.md). Cambios por versión: [CHANGELOG.md](CHANGELOG.md).
 

@@ -1,6 +1,6 @@
 # Cómo colaborar
 
-Gracias por sumarte. Este repositorio es la solución del equipo para el Smart Factory Challenge
+Gracias por sumarte. Este repositorio es mi solución para el Smart Factory Challenge
 (HRFEST 2026); todo lo que entra a `main` es lo que se presenta, así que seguimos unas pocas reglas.
 
 ## Puesta en marcha
